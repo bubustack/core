@@ -127,6 +127,45 @@ func TestCallWithTimeoutPropagatesParentCancellationWhenCallbackIgnoresContext(t
 	}
 }
 
+func TestCallWithTimeoutPreservesCallbackError(t *testing.T) {
+	want := errors.New("callback failed")
+	err := CallWithTimeout(t.Context(), 0, "call", func(context.Context) error { return want })
+	if err != want {
+		t.Fatalf("expected original callback error, got %v", err)
+	}
+}
+
+func TestCallWithTimeoutPreservesParentDeadlineWithoutLocalTimeout(t *testing.T) {
+	ctx, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+	defer cancel()
+	err := CallWithTimeout(ctx, 0, "call", func(ctx context.Context) error { return ctx.Err() })
+	if err != context.DeadlineExceeded {
+		t.Fatalf("expected unwrapped parent deadline, got %v", err)
+	}
+}
+
+func TestClassifyCallErrorCanceledAfterSuccess(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := classifyCallError(ctx, time.Second, "call", nil); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected cancellation despite nil callback error, got %v", err)
+	}
+}
+
+func TestDeriveCallContextWithoutParentOrTimeout(t *testing.T) {
+	var parent context.Context
+	for _, timeout := range []time.Duration{0, -time.Second} {
+		ctx, cancel := deriveCallContext(parent, timeout)
+		cancel()
+		if ctx == nil || ctx.Err() != nil {
+			t.Fatalf("timeout %v: expected a usable background context", timeout)
+		}
+		if _, ok := ctx.Deadline(); ok {
+			t.Fatalf("timeout %v: unexpected deadline", timeout)
+		}
+	}
+}
+
 func TestRecvWithTimeoutReturnsValueWithoutTimeout(t *testing.T) {
 	value, err := RecvWithTimeout(context.Background(), time.Second, "recv", func(context.Context) (string, error) {
 		return "ok", nil
